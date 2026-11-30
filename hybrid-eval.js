@@ -10,7 +10,7 @@ const fs = require('fs');
 function loadTestSet(path) {
   const lines = fs.readFileSync(path, 'utf8').trim().split('\n').slice(1);
   return lines.map(line => {
-    const [query, ids] = line.split(',');
+    const [query, ids] = line.trim().split(',');
     return { query, correctIds: ids.split(';').map(Number) };
   });
 }
@@ -22,13 +22,22 @@ const results = JSON.parse(fs.readFileSync('search-results.json', 'utf8'));
 // Given two ranked id-lists, return ONE fused id-list (highest RRF score first).
 // RRF score of a doc = sum over each list it appears in of 1 / (k + rank), rank is 1-based.
 function rrfFuse(keywordIds, semanticIds, k = 60) {
-  // ...
+  const scores = new Map();
+  for (const list of [keywordIds, semanticIds]) {
+    list.forEach((id, i) => {
+      scores.set(id, (scores.get(id) || 0) + 1 / (k + i + 1)); // rank = i + 1
+    });
+  }
+  return [...scores.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([id]) => id);
 }
 
 // TODO 2: rank of the first correct id in a list (1-based), or null if none.
 // The optional `cutoff` limits how far down you look (use 10 for recall@10).
 function rankOf(ids, correctIds, cutoff = Infinity) {
-  // ...
+  const index = ids.slice(0, cutoff).findIndex(id => correctIds.includes(Number(id)));
+  return index === -1 ? null : index + 1;
 }
 
 // helpers
@@ -48,8 +57,8 @@ for (const { query, correctIds } of testSet) {
 
   // TODO 3: for each system, push its reciprocal rank and count a recall@10 hit.
   for (const s of systems) {
-    // rrs[s].push(...)
-    // if (correct answer is within the top 10 of lists[s]) hits[s]++
+    rrs[s].push(rr(lists[s], correctIds));
+    if (rankOf(lists[s], correctIds, 10) !== null) hits[s]++;
   }
 
   rows.push({ query, kw: rankOf(kw, correctIds), sem: rankOf(sem, correctIds), hyb: rankOf(hyb, correctIds) });
@@ -59,4 +68,9 @@ for (const { query, correctIds } of testSet) {
 // (print 'miss' when the answer is not in a list), then a Summary row with each system's
 // MRR and Recall@10 rounded to 2 decimals.
 const n = testSet.length;
-// console.log(...)
+const show = r => (r === null ? 'miss' : r);
+console.log('| Query | Keyword rank | Semantic rank | Hybrid rank |');
+console.log('|---|---|---|---|');
+for (const r of rows) console.log(`| ${r.query} | ${show(r.kw)} | ${show(r.sem)} | ${show(r.hyb)} |`);
+const summary = s => `**MRR ${mean(rrs[s]).toFixed(2)} · Recall@10 ${(hits[s] / n).toFixed(2)}**`;
+console.log(`| **Summary** | ${systems.map(summary).join(' | ')} |`);
